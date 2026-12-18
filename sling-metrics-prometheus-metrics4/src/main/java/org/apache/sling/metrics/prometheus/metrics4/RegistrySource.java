@@ -18,8 +18,8 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
-import io.prometheus.client.Collector;
 import com.codahale.metrics.Counter;
 import com.codahale.metrics.Gauge;
 import com.codahale.metrics.Histogram;
@@ -33,10 +33,11 @@ import org.apache.sling.commons.metrics.reporting.MetricSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Adapts a native Metrics 4 registry without linking Metrics 4 into the exporter. */
+/** Exposes a native Metrics 4 registry through the backend-neutral reporting API. */
 record RegistrySource(MetricRegistry registry) implements MetricSource {
     private static final Logger LOG = LoggerFactory.getLogger(RegistrySource.class);
     private static final WarningLimiter COLLECTION_WARNINGS = new WarningLimiter();
+    private static final Pattern LOG_CONTROL_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
     /** {@inheritDoc} */
     @Override
@@ -45,7 +46,7 @@ record RegistrySource(MetricRegistry registry) implements MetricSource {
             try {
                 emit(sink, name, metric);
             } catch (RuntimeException | LinkageError e) {
-                String safeName = Collector.sanitizeMetricName(name);
+                String safeName = LOG_CONTROL_CHARACTERS.matcher(name).replaceAll("");
                 if (COLLECTION_WARNINGS.tryAcquire(System.nanoTime())) {
                     LOG.warn("Unable to collect metric {} (repeat failures logged at debug)", safeName, e);
                 } else {

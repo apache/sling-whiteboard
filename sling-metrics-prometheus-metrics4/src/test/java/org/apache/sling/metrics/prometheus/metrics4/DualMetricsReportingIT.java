@@ -14,12 +14,9 @@
  */
 package org.apache.sling.metrics.prometheus.metrics4;
 
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Hashtable;
 import java.util.LinkedHashMap;
@@ -33,7 +30,6 @@ import java.util.function.Supplier;
 
 import com.codahale.metrics.MetricRegistry;
 import io.prometheus.client.Collector;
-import io.prometheus.client.dropwizard.DropwizardExports;
 import io.prometheus.client.exporter.MetricsServlet;
 import io.prometheus.client.exporter.common.TextFormat;
 import io.prometheus.client.hotspot.DefaultExports;
@@ -85,7 +81,7 @@ public class DualMetricsReportingIT {
             Class<?> type4 = metrics4.loadClass(REGISTRY_CLASS);
             Assert.assertNotSame(type3, type4);
             Assert.assertSame(type3, sling.loadClass(REGISTRY_CLASS));
-            Assert.assertSame(type3, exporter.loadClass(REGISTRY_CLASS));
+            Assert.assertThrows(ClassNotFoundException.class, () -> exporter.loadClass(REGISTRY_CLASS));
 
             var slingRegistry = awaitReference(context, REGISTRY_CLASS, "(name=sling)");
             Assert.assertSame(sling, slingRegistry.getBundle());
@@ -242,48 +238,29 @@ public class DualMetricsReportingIT {
         }
     }
 
-    /** An already-resolved standalone exporter can remain wired to Metrics 3.1. */
+    /** The adapter feeds the Web Console without an exporter or Prometheus libraries. */
     @Test
-    public void detectsSplitMetrics3ClassSpaces() throws Exception {
+    public void reportsMetrics4WithoutPrometheusInstalled() throws Exception {
         Framework framework = newFramework();
-        ByteArrayOutputStream logs = new ByteArrayOutputStream();
-        PrintStream previousOutput = System.out;
-        try (PrintStream capture = new PrintStream(logs, true, StandardCharsets.UTF_8)) {
-            System.setOut(capture);
-            framework.start();
+        framework.start();
+        try {
             BundleContext context = framework.getBundleContext();
             install(context, bundlePath("commons.slf4j.bundle"));
-            Bundle metrics31 = install(context, bundlePath("metrics31.bundle"));
-            installDependencies(context);
-            Bundle exporter = install(context, bundlePath("exporter.bundle"));
-            ServiceRegistration<?> legacy = registerProducer(metrics31, "legacy", 17);
-            Bundle metrics32 = install(context, bundlePath("metrics3.bundle"));
-            Bundle sling = install(context,
-                    MetricSource.class.getProtectionDomain().getCodeSource().getLocation().toExternalForm());
-            Assert.assertSame(metrics31.loadClass(REGISTRY_CLASS), exporter.loadClass(REGISTRY_CLASS));
-            Assert.assertSame(metrics32.loadClass(REGISTRY_CLASS), sling.loadClass(REGISTRY_CLASS));
-            Assert.assertFalse(legacy.getReference().isAssignableTo(sling, REGISTRY_CLASS));
-
-            javax.servlet.Servlet prometheus = awaitService(
-                    context, javax.servlet.Servlet.class, "(osgi.http.whiteboard.servlet.pattern=/metrics)");
-            prometheus.init(Mockito.mock(javax.servlet.ServletConfig.class));
-            try {
-                awaitScrape(prometheus, "Metrics 3.1 standalone registry",
-                        data -> Double.valueOf(17).equals(data.get("legacy_operations")));
-                Bundle metrics4 = install(context,
-                        MetricRegistry.class.getProtectionDomain().getCodeSource().getLocation().toExternalForm());
-                registerProducer(metrics4, "oak", 84);
-                install(context, bundlePath("adapter.bundle"));
-                Map<String, Double> shared = awaitScrape(prometheus, "companion activation",
-                        data -> Double.valueOf(84).equals(data.get("oak_operations")));
-                Assert.assertFalse(shared.containsKey("legacy_operations"));
-                Assert.assertTrue(logs.toString(StandardCharsets.UTF_8).contains("Metrics 3 registry service "
-                        + legacy.getReference().getProperty(Constants.SERVICE_ID) + " is not visible to the Sling metrics view"));
-            } finally {
-                prometheus.destroy();
-            }
+            install(context, bundlePath("metrics3.bundle"));
+            installReportingDependencies(context);
+            Bundle metrics4 = install(context,
+                    MetricRegistry.class.getProtectionDomain().getCodeSource().getLocation().toExternalForm());
+            install(context, MetricSource.class.getProtectionDomain().getCodeSource().getLocation().toExternalForm());
+            install(context, bundlePath("adapter.bundle"));
+            registerProducer(metrics4, "oak", 84);
+            awaitReference(context, MetricSource.class.getName(), "(name=oak)");
+            jakarta.servlet.Servlet console = awaitService(context, jakarta.servlet.Servlet.class,
+                    "(felix.webconsole.label=slingmetrics)");
+            InventoryPrinter inventory =
+                    awaitService(context, InventoryPrinter.class, "(felix.inventory.printer.name=slingmetrics)");
+            Assert.assertTrue(render(console).contains("oak:document_find"));
+            Assert.assertEquals(84, inventoryCount(inventory, "oak:operations"));
         } finally {
-            System.setOut(previousOutput);
             framework.stop();
             framework.waitForStop(TimeUnit.SECONDS.toMillis(10));
         }
@@ -301,9 +278,15 @@ public class DualMetricsReportingIT {
     }
 
     private static void installDependencies(BundleContext context) throws Exception {
+        installReportingDependencies(context);
+        for (Class<?> dependency : List.of(Collector.class, TextFormat.class, MetricsServlet.class, DefaultExports.class)) {
+            install(context, dependency.getProtectionDomain().getCodeSource().getLocation().toExternalForm());
+        }
+    }
+
+    private static void installReportingDependencies(BundleContext context) throws Exception {
         for (Class<?> dependency : List.of(Function.class, Promise.class, ComponentContext.class,
-                ExtComponentContext.class, StringUtils.class, WriterOutputStream.class, Collector.class,
-                TextFormat.class, MetricsServlet.class, DropwizardExports.class, DefaultExports.class)) {
+                ExtComponentContext.class, StringUtils.class, WriterOutputStream.class)) {
             install(context, dependency.getProtectionDomain().getCodeSource().getLocation().toExternalForm());
         }
     }

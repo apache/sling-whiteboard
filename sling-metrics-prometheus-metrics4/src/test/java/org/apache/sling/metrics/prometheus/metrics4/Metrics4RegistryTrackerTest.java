@@ -40,8 +40,8 @@ import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.framework.launch.Framework;
 
-/** Tests the adapter services published by {@link Metrics4Bridge}. */
-public class Metrics4BridgeTest {
+/** Tests the adapter services published by {@link Metrics4RegistryTracker}. */
+public class Metrics4RegistryTrackerTest {
     @Rule
     public final TemporaryFolder storage = new TemporaryFolder();
 
@@ -55,7 +55,7 @@ public class Metrics4BridgeTest {
             registry.counter("operations").inc();
             ServiceRegistration<MetricRegistry> producer =
                     context.registerService(MetricRegistry.class, registry, named("initial"));
-            Metrics4Bridge bridge = new Metrics4Bridge(context, reader -> { });
+            Metrics4RegistryTracker bridge = new Metrics4RegistryTracker(context);
             CountDownLatch firstPublished = new CountDownLatch(1);
             CountDownLatch releaseFirst = new CountDownLatch(1);
             ExecutorService threads = Executors.newFixedThreadPool(2);
@@ -104,7 +104,7 @@ public class Metrics4BridgeTest {
             ServiceRegistration<MetricRegistry> unnamed = registerCounter(context, 11, named(" "));
             Object serviceId = unnamed.getReference().getProperty(Constants.SERVICE_ID);
             String fallbackName = "registry-" + serviceId;
-            Metrics4Bridge bridge = new Metrics4Bridge(context, reader -> { });
+            Metrics4RegistryTracker bridge = new Metrics4RegistryTracker(context);
             try {
                 var preferredSource = context.getServiceReference(MetricSource.class);
                 Assert.assertEquals(10, preferredSource.getProperty(Constants.SERVICE_RANKING));
@@ -144,7 +144,7 @@ public class Metrics4BridgeTest {
                     Mockito.any());
 
             Assert.assertSame(failure, Assert.assertThrows(IllegalStateException.class,
-                    () -> new Metrics4Bridge(failing, reader -> { })));
+                    () -> new Metrics4RegistryTracker(failing)));
             registerCounter(context, 11, named("later"));
             Assert.assertTrue(context.getServiceReferences(MetricSource.class, null).isEmpty());
         } finally {
