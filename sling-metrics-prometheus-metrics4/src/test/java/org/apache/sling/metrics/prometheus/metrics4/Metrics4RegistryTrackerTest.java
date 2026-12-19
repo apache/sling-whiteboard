@@ -58,8 +58,7 @@ public class Metrics4RegistryTrackerTest {
             Metrics4RegistryTracker bridge = new Metrics4RegistryTracker(context);
             CountDownLatch firstPublished = new CountDownLatch(1);
             CountDownLatch releaseFirst = new CountDownLatch(1);
-            ExecutorService threads = Executors.newFixedThreadPool(2);
-            try {
+            try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
                 context.addServiceListener(event -> {
                     if (event.getType() == ServiceEvent.MODIFIED
                             && "first".equals(event.getServiceReference().getProperty(MetricSource.NAME))) {
@@ -78,12 +77,7 @@ public class Metrics4RegistryTrackerTest {
                 ServiceReference<MetricSource> projected = context.getServiceReference(MetricSource.class);
                 Assert.assertEquals("last", projected.getProperty(MetricSource.NAME));
             } finally {
-                threads.shutdownNow();
-                try {
-                    Assert.assertTrue(threads.awaitTermination(5, TimeUnit.SECONDS));
-                } finally {
-                    bridge.deactivate();
-                }
+                bridge.deactivate();
             }
         } finally {
             framework.stop();

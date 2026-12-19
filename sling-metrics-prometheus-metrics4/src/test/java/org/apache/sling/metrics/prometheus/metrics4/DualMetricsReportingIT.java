@@ -145,8 +145,8 @@ public class DualMetricsReportingIT {
                 Assert.assertEquals(9.0, quantile(mixed, "oak_size"), 0);
                 Assert.assertEquals(0.25, quantile(mixed, "oak_document_find"), 0.000001);
                 Assert.assertEquals(2.0, mixed.get("oak_document_find_count"), 0);
-                Assert.assertEquals(registryExposition(initialExposition, "sling_", "producer_"),
-                        registryExposition(exposition, "oak_", "producer_"));
+                Assert.assertEquals(registryExposition(initialExposition, "sling_"),
+                        registryExposition(exposition, "oak_"));
 
                 String html = render(console);
                 String text = print(inventory, Format.TEXT);
@@ -291,11 +291,11 @@ public class DualMetricsReportingIT {
         }
     }
 
-    private static ServiceRegistration<?> registerProducer(Bundle metrics, String name, long count) throws Exception {
+    private static void registerProducer(Bundle metrics, String name, long count) throws Exception {
         Class<?> type = metrics.loadClass(REGISTRY_CLASS);
         Object registry = type.getConstructor().newInstance();
         populate(registry, count);
-        return metrics.getBundleContext().registerService(
+        metrics.getBundleContext().registerService(
                 REGISTRY_CLASS, registry, new Hashtable<>(Map.of("name", name)));
     }
 
@@ -394,18 +394,18 @@ public class DualMetricsReportingIT {
         return text.toString();
     }
 
-    private static long inventoryCount(InventoryPrinter inventory, String name) throws Exception {
+    private static long inventoryCount(InventoryPrinter inventory, String name) {
         Map<?, ?> counters = (Map<?, ?>) new JSONParser(print(inventory, Format.JSON)).getParsed().get("counters");
         return ((Number) ((Map<?, ?>) counters.get(name)).get("count")).longValue();
     }
 
-    private static List<String> registryExposition(String body, String prefix, String normalizedPrefix) {
+    private static List<String> registryExposition(String body, String prefix) {
         return body.lines()
                 .filter(line -> line.startsWith(prefix) || line.startsWith("# HELP " + prefix)
                         || line.startsWith("# TYPE " + prefix))
                 .filter(line -> !line.startsWith(prefix + "operations "))
                 .filter(line -> !line.startsWith("# HELP " + prefix + "ready "))
-                .map(line -> line.replace(prefix, normalizedPrefix))
+                .map(line -> line.replace(prefix, "producer_"))
                 .sorted()
                 .toList();
     }

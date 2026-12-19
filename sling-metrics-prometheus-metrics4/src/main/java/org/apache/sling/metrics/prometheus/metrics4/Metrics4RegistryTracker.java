@@ -29,7 +29,7 @@ import org.osgi.util.tracker.ServiceTracker;
 import org.osgi.util.tracker.ServiceTrackerCustomizer;
 
 /** Publishes Metrics 4 registries as reporting sources. */
-@Component(service = {}, immediate = true)
+@Component(immediate = true)
 public final class Metrics4RegistryTracker {
     private final ServiceTracker<MetricRegistry, ServiceRegistration<MetricSource>> tracker;
 
@@ -61,68 +61,69 @@ public final class Metrics4RegistryTracker {
         tracker.close();
     }
 
-    private static Hashtable<String, Object> metadata(ServiceReference<MetricRegistry> reference) {
-        Hashtable<String, Object> properties = new Hashtable<>();
-        Object serviceId = reference.getProperty(Constants.SERVICE_ID);
-        Object name = reference.getProperty(MetricSource.NAME);
-        properties.put(MetricSource.NAME,
-                name instanceof String logicalName && !logicalName.isBlank() ? logicalName : "registry-" + serviceId);
-        properties.put(MetricSource.ORIGINAL_SERVICE_ID, serviceId);
-        properties.put(MetricSource.PRIORITY, 4);
-        Object ranking = reference.getProperty(Constants.SERVICE_RANKING);
-        if (ranking instanceof Integer) {
-            properties.put(Constants.SERVICE_RANKING, ranking);
-        }
-        return properties;
-    }
+    private record RegistryServices(BundleContext context)
+                implements ServiceTrackerCustomizer<MetricRegistry, ServiceRegistration<MetricSource>> {
 
-    private static final class RegistryServices
-            implements ServiceTrackerCustomizer<MetricRegistry, ServiceRegistration<MetricSource>> {
-        private final BundleContext context;
-
-        private RegistryServices(BundleContext context) {
-            this.context = context;
-        }
-
-        /** {@inheritDoc} */
-        @Override
-        public ServiceRegistration<MetricSource> addingService(ServiceReference<MetricRegistry> reference) {
-            MetricRegistry registry = context.getService(reference);
-            if (registry == null) {
-                return null;
+        /**
+         * {@inheritDoc}
+         */
+            @Override
+            public ServiceRegistration<MetricSource> addingService(ServiceReference<MetricRegistry> reference) {
+                MetricRegistry registry = context.getService(reference);
+                if (registry == null) {
+                    return null;
+                }
+                try {
+                    RegistrySource source = new RegistrySource(registry);
+                    Hashtable<String, Object> properties = metadata(reference);
+                    return context.registerService(MetricSource.class, source, properties);
+                } catch (RuntimeException | LinkageError e) {
+                    context.ungetService(reference);
+                    throw e;
+                }
             }
-            try {
-                RegistrySource source = new RegistrySource(registry);
-                Hashtable<String, Object> properties = metadata(reference);
-                return context.registerService(MetricSource.class, source, properties);
-            } catch (RuntimeException | LinkageError e) {
-                context.ungetService(reference);
-                throw e;
+
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void modifiedService(
+                    ServiceReference<MetricRegistry> reference, ServiceRegistration<MetricSource> registration) {
+                Hashtable<String, Object> properties;
+                do {
+                    properties = metadata(reference);
+                    registration.setProperties(properties);
+                    // A concurrent notification can publish newer metadata while this one is in flight.
+                } while (!properties.equals(metadata(reference)));
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            @Override
+            public void removedService(
+                    ServiceReference<MetricRegistry> reference, ServiceRegistration<MetricSource> registration) {
+                try {
+                    registration.unregister();
+                } finally {
+                    context.ungetService(reference);
+                }
+            }
+
+            private static Hashtable<String, Object> metadata(ServiceReference<MetricRegistry> reference) {
+                Hashtable<String, Object> properties = new Hashtable<>();
+                Object serviceId = reference.getProperty(Constants.SERVICE_ID);
+                Object name = reference.getProperty(MetricSource.NAME);
+                properties.put(MetricSource.NAME,
+                        name instanceof String logicalName && !logicalName.isBlank() ? logicalName : "registry-" + serviceId);
+                properties.put(MetricSource.ORIGINAL_SERVICE_ID, serviceId);
+                properties.put(MetricSource.PRIORITY, 4);
+                Object ranking = reference.getProperty(Constants.SERVICE_RANKING);
+                if (ranking instanceof Integer) {
+                    properties.put(Constants.SERVICE_RANKING, ranking);
+                }
+                return properties;
             }
         }
-
-        /** {@inheritDoc} */
-        @Override
-        public void modifiedService(
-                ServiceReference<MetricRegistry> reference, ServiceRegistration<MetricSource> registration) {
-            Hashtable<String, Object> properties;
-            do {
-                properties = metadata(reference);
-                registration.setProperties(properties);
-                // A concurrent notification can publish newer metadata while this one is in flight.
-            } while (!properties.equals(metadata(reference)));
-        }
-
-        /** {@inheritDoc} */
-        @Override
-        public void removedService(
-                ServiceReference<MetricRegistry> reference, ServiceRegistration<MetricSource> registration) {
-            try {
-                registration.unregister();
-            } finally {
-                context.ungetService(reference);
-            }
-        }
-    }
 
 }
